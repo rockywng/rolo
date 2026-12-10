@@ -1,0 +1,17 @@
+# secrets
+starter/include/secrets.h
+# local environments, builds and downloads
+.venv/
+bridge/.venv/
+starter/.pio/
+bridge/voices/
+upstream/
+__pycache__/
+# personal or scratch files
+bridge/reminders.json
+bridge/.lock
+bridge/empty/
+bridge/samples/
+bridge/*.wav
+later/
+bridge/city.txt
