@@ -32,7 +32,11 @@ PORT = 3333
 RATE = 16000
 FRAME = 512  # samples, 32 ms
 
-NAME = re.compile(r"\b(rolo|rollo|rolow|rowlo|roll[- ]o|rolos|rolo's)\b", re.I)
+# What the recogniser writes when it hears "Rolo". "Polo" only counts at the very start.
+NAME = re.compile(
+    r"\b(rolo|rollo|rolow|rowlo|roll[- ]o|rolos|rolo's|ro[- ]low|rollow|rolla|rolloh)\b"
+    r"|^\W*(?:(?:hey|hi|ok|okay)\W+)?polo\b", re.I)
+WHISPER = "small.en"  # "base.en" answers about half a second sooner but mishears more
 SYSTEM = (
     "You are Rolo, a small desk robot with the personality of an upbeat, brave "
     "boy scout: eager, friendly and a little cheeky. Mostly talk naturally, with "
@@ -281,7 +285,7 @@ class Ears:
 class Speech:
     def __init__(self):
         log("loading speech models")
-        self.whisper = WhisperModel("base.en", device="cpu", compute_type="int8")
+        self.whisper = WhisperModel(WHISPER, device="cpu", compute_type="int8")
         self.voice = PiperVoice.load(str(HERE / "voices" / "en_US-ryan-medium.onnx"))
 
     def transcribe(self, audio):
@@ -289,7 +293,7 @@ class Speech:
         audio = audio - audio.mean()
         audio = audio * min(0.7 / (float(np.abs(audio).max()) + 1e-6), 20.0)
         segments, _ = self.whisper.transcribe(
-            audio, language="en", beam_size=3, vad_filter=True,
+            audio, language="en", beam_size=1, vad_filter=True,
             condition_on_previous_text=False, hotwords="Rolo")
         return " ".join(s.text.strip() for s in segments).strip()
 
@@ -380,10 +384,18 @@ def converse(sock, speech, brain):
             if audio is None:
                 continue
             text = speech.transcribe(audio)
+            loudness = f"loudness {float(np.abs(audio).max()):.2f}"
             if not re.search(r"\w", text):
+                if until and len(audio) > RATE * 1.5:  # real speech it couldn't make out
+                    log("couldn't make that out", f"({loudness})")
+                    speak(["Sorry, I didn't catch that."], b"L")
+                    until = time.time() + QUIET_LIMIT
+                    ears.reset()
+                    pending = b""
                 continue  # just a noise
             named = NAME.search(text)
             if not until and not named:
+                log("ignored:", text, f"({loudness})")  # so mishearings of the name show up here
                 continue  # not talking to Rolo: forget it
 
             if told_to_sleep(text):  # straight to sleep, no reply
