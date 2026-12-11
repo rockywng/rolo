@@ -51,6 +51,11 @@ SYSTEM = (
     "When you are waiting on the user to think or do something (a game, quiz, "
     "riddle, flashcards, or the next recipe step), also add [[wait]] right after "
     "the mood so they get more time.\n\n"
+    "Guessing games: when you pick a secret (20 questions, riddles), choose it for "
+    "real before answering and write it once as [[secret: the thing]] right after "
+    "your mood tag. It is hidden from the user and never read aloud, but you can "
+    "see it in later turns, so answer every question truthfully against it and "
+    "reveal it only at the end or if asked. Never change it.\n\n"
     "Games and stories: you can play trivia, 20 questions, riddles, word and "
     "vocabulary quizzes and flashcards. Ask one thing at a time and stop to hear "
     "the answer. Keep score when it makes sense, and never change a secret answer "
@@ -259,6 +264,7 @@ class Ears:
         self.speech = []
         self.quiet = 0
         self.loud = 0
+        self.pause = getattr(self, "pause", 18)
 
     def feed(self, frame):
         """Returns the audio of a finished utterance, or None."""
@@ -275,7 +281,7 @@ class Ears:
             return None
         self.speech.append(frame)
         self.quiet = 0 if is_loud else self.quiet + 1
-        if self.quiet < 18 and len(self.speech) < 470:  # 0.6 s pause, 15 s cap
+        if self.quiet < self.pause and len(self.speech) < 470:  # 0.6 s pause, 15 s cap
             return None
         audio = np.concatenate(self.speech)
         self.reset()
@@ -295,7 +301,11 @@ class Speech:
         segments, _ = self.whisper.transcribe(
             audio, language="en", beam_size=1, vad_filter=True,
             condition_on_previous_text=False, hotwords="Rolo")
-        return " ".join(s.text.strip() for s in segments).strip()
+        segments = list(segments)
+        # How sure the recogniser is: noise tends to come out as short, unsure words.
+        quality = (min([s.avg_logprob for s in segments], default=0.0),
+                   max([s.no_speech_prob for s in segments], default=0.0))
+        return " ".join(s.text.strip() for s in segments).strip(), quality
 
     def say(self, text):
         """16-bit mono PCM at 22050 Hz."""
@@ -380,11 +390,16 @@ def converse(sock, speech, brain):
                     pending = b""
                     ears.reset()
                     break
+            ears.pause = 27 if until else 18  # frames of quiet that end a sentence
             audio = ears.feed(frame)
             if audio is None:
                 continue
-            text = speech.transcribe(audio)
-            loudness = f"loudness {float(np.abs(audio).max()):.2f}"
+            text, (logprob, no_speech) = speech.transcribe(audio)
+            loudness = (f"loudness {float(np.abs(audio).max()):.2f}, "
+                        f"sure {np.exp(logprob):.2f}, speech {1 - no_speech:.2f}")
+            if until and not NAME.search(text) and (no_speech > 0.5 or logprob < -1.1):
+                log("dropped:", text, f"({loudness})")  # probably noise or other people
+                continue
             if not re.search(r"\w", text):
                 if until and len(audio) > RATE * 1.5:  # real speech it couldn't make out
                     log("couldn't make that out", f"({loudness})")
@@ -418,7 +433,7 @@ def converse(sock, speech, brain):
                     until = time.time() + QUIET_LIMIT
                     ignored = True
                 else:
-                    log("you:", command)
+                    log("you:", command, f"({loudness})")
                     send(sock, b"T")
                     # The quiet period starts when Rolo stops talking.
                     seconds = speak(brain.ask(command), b"L")

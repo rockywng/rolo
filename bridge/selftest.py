@@ -13,7 +13,7 @@ ears = bridge.Ears()
 for i in range(0, len(audio) - 511, 512):
     utterance = ears.feed(audio[i:i + 512])
     if utterance is not None:
-        t = time.time(); text = speech.transcribe(utterance)
+        t = time.time(); text, _ = speech.transcribe(utterance)
         print(f"heard: {text!r} name matched: {bool(bridge.NAME.search(text))} in {time.time()-t:.1f}s")
 
 # 2. Robot: microphone level, then play a greeting.
